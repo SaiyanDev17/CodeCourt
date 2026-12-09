@@ -28,6 +28,7 @@ vi.mock('@/lib/api')
 // Mock Next.js navigation hooks
 vi.mock('next/navigation', () => ({
   useParams: () => ({ slug: 'test-problem' }),
+  useSearchParams: () => new URLSearchParams(),
 }))
 
 // Mock Monaco Editor component (heavy dependency)

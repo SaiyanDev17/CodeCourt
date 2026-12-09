@@ -327,8 +327,73 @@ describe.skip('useSubmission Hook - Polling Fallback Mechanism', () => {
     // Verify polling stopped
     expect(result.current.isPolling).toBe(false)
     expect(result.current.pollingAttempts).toBe(0)
-    
+
     // Cleanup
+    unmount()
+  })
+})
+
+/**
+ * Contest submissions: contestId must reach the API payload so the backend
+ * gates/scores it as a contest submission instead of practice.
+ * (Regression tests for the contest-flow fix: ProblemClient now reads
+ * ?contestId= from the URL and passes it as submit()'s 4th argument.)
+ */
+describe('useSubmission Hook - contestId passthrough', () => {
+  const mockSocket = {
+    on: vi.fn(),
+    off: vi.fn(),
+    connect: vi.fn(),
+    disconnect: vi.fn(),
+    connected: true,
+    auth: {},
+  }
+
+  beforeEach(() => {
+    vi.clearAllMocks()
+    vi.mocked(socketLib.getSocket).mockReturnValue(mockSocket as any)
+    vi.mocked(socketLib.isSocketConnected).mockReturnValue(true)
+    vi.mocked(socketLib.connectSocket).mockReturnValue(mockSocket as any)
+    vi.mocked(useAuthStore).mockReturnValue({
+      user: { _id: 'user123', email: 'test@example.com' },
+      accessToken: 'mock-token',
+    } as any)
+    vi.mocked(api.post).mockResolvedValue({ data: { submissionId: 'sub-1' } } as any)
+  })
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  it('sends contestId in the POST /submissions payload when provided', async () => {
+    const { result, unmount } = renderHook(() => useSubmission())
+
+    await act(async () => {
+      await result.current.submit('print(1)', 'python', 'problem123', 'contest-9')
+    })
+
+    expect(api.post).toHaveBeenCalledWith(
+      '/submissions',
+      expect.objectContaining({ problemId: 'problem123', contestId: 'contest-9' }),
+    )
+    expect(result.current.currentSubmission?.contestId).toBe('contest-9')
+
+    unmount()
+  })
+
+  it('omits contestId (undefined) for practice submissions', async () => {
+    const { result, unmount } = renderHook(() => useSubmission())
+
+    await act(async () => {
+      await result.current.submit('print(1)', 'python', 'problem123')
+    })
+
+    expect(api.post).toHaveBeenCalledWith(
+      '/submissions',
+      expect.objectContaining({ problemId: 'problem123', contestId: undefined }),
+    )
+    expect(result.current.currentSubmission?.contestId).toBeNull()
+
     unmount()
   })
 })

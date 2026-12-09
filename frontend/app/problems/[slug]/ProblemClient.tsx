@@ -1,6 +1,6 @@
 'use client'
 
-import { useParams } from 'next/navigation'
+import { useParams, useSearchParams } from 'next/navigation'
 import { useEffect, useState, useRef } from 'react'
 import api from '@/lib/api'
 import { Problem, Submission } from '@/types'
@@ -21,6 +21,14 @@ type HintEntry = {
 export default function ProblemClient() {
   const params = useParams()
   const slug = params.slug as string
+  const searchParams = useSearchParams()
+  // Set when arriving from a contest page (/problems/<slug>?contestId=<id>).
+  // Submissions with a contestId are scored on the contest leaderboard;
+  // without it they are practice submissions.
+  const contestId = searchParams.get('contestId') || undefined
+  // null = not checked yet; false = contest ended/not in its time window
+  const [contestEligible, setContestEligible] = useState<boolean | null>(null)
+  const [contestTitle, setContestTitle] = useState<string | null>(null)
   
   const [problem, setProblem] = useState<Problem | null>(null)
   const [isLoading, setIsLoading] = useState(true)
@@ -133,6 +141,30 @@ export default function ProblemClient() {
   }, [slug])
 
   useEffect(() => {
+    if (!contestId) return
+    let cancelled = false
+    api
+      .get(`/contests/${contestId}`)
+      .then((response) => {
+        if (cancelled) return
+        const contest = response.data?.contest || response.data
+        setContestTitle(contest?.title || null)
+        const now = Date.now()
+        const inWindow =
+          !!contest &&
+          now >= new Date(contest.startTime).getTime() &&
+          now < new Date(contest.endTime).getTime()
+        setContestEligible(contest?.status !== 'ended' && inWindow)
+      })
+      .catch(() => {
+        if (!cancelled) setContestEligible(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [contestId])
+
+  useEffect(() => {
     if (!problem?._id) return
     loadHints(problem._id)
   }, [problem?._id])
@@ -208,11 +240,16 @@ export default function ProblemClient() {
       alert('Please write some code before submitting')
       return
     }
+
+    if (contestId && contestEligible === false) {
+      alert('This contest is not currently accepting submissions.')
+      return
+    }
     
     try {
       resetSubmission()
       setCurrentConsoleMessage(null)
-      await submit(code, language, problem._id)
+      await submit(code, language, problem._id, contestId)
     } catch (err: any) {
       console.error('Submission failed:', err)
       
@@ -398,6 +435,22 @@ export default function ProblemClient() {
                 </div>
               </div>
               
+              {contestId && contestEligible === true && (
+                <div className="mb-6 rounded-lg border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+                  Contest submission{contestTitle ? ` — ${contestTitle}` : ''} — your verdict will count toward the contest leaderboard.
+                </div>
+              )}
+              {contestId && contestEligible === false && (
+                <div className="mb-6 rounded-lg border border-red-400/40 bg-red-500/10 px-4 py-3 text-sm text-red-200">
+                  This contest is not currently accepting submissions. Submitting here will be rejected by the server.
+                </div>
+              )}
+              {contestId && contestEligible === null && (
+                <div className="mb-6 rounded-lg border border-amber-400/40 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+                  Contest submission — checking contest status…
+                </div>
+              )}
+
               <div className="mb-6">
                 <h2 className="text-xl font-bold text-cyan-300 mb-4 tracking-wide border-b border-slate-700/50 pb-2">Description</h2>
                 <ProblemStatement markdownContent={problem.description} />

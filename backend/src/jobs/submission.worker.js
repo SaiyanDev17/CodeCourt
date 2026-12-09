@@ -69,20 +69,28 @@ const worker = new Worker('submissions', async (job) => {
       console.warn('Failed to publish verdict event:', error.message);
     }
     
+    // Score against the SUBMISSION time, not judging-completion time: a
+    // queued/retried job judged after the deadline must not inflate the
+    // contestant's penalty with minutes that were never theirs.
+    const submissionRecord = await Submission.findById(submissionId)
+      .select('createdAt')
+      .catch(() => null);
+    const submittedAt = (submissionRecord && submissionRecord.createdAt) || new Date();
+
     if (contestId && verdict.verdict === 'AC') {
       try {
         const contestService = require('../modules/contests/service');
-        await contestService.recordSubmission(contestId, userId, problemId, verdict.verdict, new Date());
+        await contestService.recordSubmission(contestId, userId, problemId, verdict.verdict, submittedAt);
         
         const leaderboard = await contestService.getLeaderboard(contestId);
         await redis.publish('socket:leaderboard', JSON.stringify({ contestId, leaderboard }));
       } catch (error) {
         console.error('Failed to update contest score:', error);
       }
-    } else if (contestId && (verdict.verdict === 'WA' || verdict.verdict === 'TLE' || verdict.verdict === 'MLE' || verdict.verdict === 'RE')) {
+    } else if (contestId && (verdict.verdict === 'WA' || verdict.verdict === 'TLE' || verdict.verdict === 'MLE' || verdict.verdict === 'RE' || verdict.verdict === 'CE')) {
       try {
         const contestService = require('../modules/contests/service');
-        await contestService.recordSubmission(contestId, userId, problemId, verdict.verdict, new Date());
+        await contestService.recordSubmission(contestId, userId, problemId, verdict.verdict, submittedAt);
       } catch (error) {
         console.error('Failed to record contest attempt:', error);
       }

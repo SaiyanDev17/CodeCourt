@@ -559,7 +559,9 @@ export function useSubmission(): UseSubmissionReturn {
         console.error('[useSubmission] Submission failed:', err)
         
         // Extract error message from API response
-        const errorMessage = err.response?.data?.message || 'Failed to submit code'
+        // (backend errorHandler sends { error }, some routes send { message })
+        const errorMessage =
+          err.response?.data?.message || err.response?.data?.error || 'Failed to submit code'
         
         setError(errorMessage)
         setIsJudging(false)

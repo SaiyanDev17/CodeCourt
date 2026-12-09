@@ -101,6 +101,7 @@
 
 const Submission = require('./model');
 const Problem = require('../problems/model');
+const { Contest } = require('../contests/model');
 const { enqueueSubmission } = require('../../jobs/submission.queue');
 
 class SubmissionsService {
@@ -160,6 +161,8 @@ class SubmissionsService {
    * 
    * @throws {Error} 404 - Problem not found
    * @throws {Error} 400 - Problem is not published (status !== 'published')
+   * @throws {Error} 404 - Contest not found (when contestId is provided)
+   * @throws {Error} 400 - Contest is not ongoing, or problem is not part of the contest
    * 
    * @example
    * // Practice mode submission
@@ -202,7 +205,51 @@ class SubmissionsService {
       error.statusCode = 400;
       throw error;
     }
-    
+
+    // Contest-mode gating: a submission carrying a contestId only counts
+    // toward the leaderboard if the contest exists, is currently ongoing,
+    // and includes this problem. Without this check any user could attach
+    // an arbitrary contestId (ended/upcoming/foreign problems) and have
+    // the worker score it via contestService.recordSubmission().
+    if (contestId) {
+      const contest = await Contest.findById(contestId);
+
+      if (!contest) {
+        const error = new Error('Contest not found');
+        error.statusCode = 404;
+        throw error;
+      }
+
+      // The status field is flipped by the contest cron (every 30s), so it
+      // can lag the real window in both directions. Enforce the window
+      // directly (this also accepts the first seconds of a contest whose
+      // status still says 'upcoming'), with 'ended' as a hard stop.
+      const now = new Date();
+      if (contest.status === 'ended' || now < contest.startTime || now >= contest.endTime) {
+        const error = new Error('Contest is not ongoing');
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Fail closed: a contest with no problem list (legacy/manual rows —
+      // the API requires min 1) must not become a scoring free-for-all.
+      const inContest = (contest.problemIds || []).some(
+        (id) => id.toString() === problemId.toString(),
+      );
+      if (!inContest) {
+        const error = new Error('Problem is not part of this contest');
+        error.statusCode = 400;
+        throw error;
+      }
+
+      // Register the submitter if needed (idempotent — mirrors the
+      // auto-registration in contestService.recordSubmission, but done up
+      // front so the ContestScore exists before judging starts).
+      // Lazy-required to avoid a load-order cycle with contests/service.
+      const contestsService = require('../contests/service');
+      await contestsService.registerForContest(contestId, userId);
+    }
+
     // Create Submission document with verdict: 'PENDING'
     // This is the initial state before judging begins
     // The worker will update this to AC/WA/TLE/MLE/RE/CE after judging
@@ -294,14 +341,25 @@ class SubmissionsService {
     // 6. Worker emits Socket.io event → User's browser receives verdict
     // 7. User sees "Accepted" in UI with execution time and memory usage
     // 
-    await enqueueSubmission({
-      submissionId: submission._id.toString(),  // Used as jobId for idempotency
-      code,                                      // Source code to execute in Docker
-      language,                                  // 'python' or 'cpp' (determines Docker image)
-      problemId: problemId.toString(),           // Used to fetch test cases from S3
-      userId: userId.toString(),                 // Used to emit Socket.io verdict event
-      contestId: contestId ? contestId.toString() : null  // Used to update contest scores (null = practice mode)
-    });
+    try {
+      await enqueueSubmission({
+        submissionId: submission._id.toString(),  // Used as jobId for idempotency
+        code,                                      // Source code to execute in Docker
+        language,                                  // 'python' or 'cpp' (determines Docker image)
+        problemId: problemId.toString(),           // Used to fetch test cases from S3
+        userId: userId.toString(),                 // Used to emit Socket.io verdict event
+        contestId: contestId ? contestId.toString() : null  // Used to update contest scores (null = practice mode)
+      });
+    } catch (enqueueError) {
+      // The Submission row already exists as PENDING; without a job it would
+      // sit there forever. Mark it RE so the user sees a terminal verdict
+      // instead of endless polling, then surface the original failure.
+      await Submission.findByIdAndUpdate(submission._id, {
+        verdict: 'RE',
+        compilerError: `Failed to enqueue submission for judging: ${enqueueError.message}`,
+      }).catch(() => {});
+      throw enqueueError;
+    }
     
     // Return immediately with status: 'queued'
     // Client should:

@@ -229,31 +229,53 @@ class ContestService {
       throw error;
     }
     
-    // Check if already registered (prevent duplicates)
-    if (contest.participants.some(p => p.toString() === userId.toString())) {
+    // Already registered only counts if BOTH records exist. The old flow
+    // saved the participant before creating the score, so a failure in
+    // between (or a concurrent double-submit) left a participant with no
+    // ContestScore — and the old short-circuit then blocked recreation
+    // forever, silently unscoring every later submission.
+    const alreadyParticipant = contest.participants.some(
+      (p) => p.toString() === userId.toString(),
+    );
+    let contestScore = await ContestScore.findOne({ contestId, userId });
+
+    if (alreadyParticipant && contestScore) {
       return { message: 'Already registered' };
     }
-    
+
     // Add user to participants array
-    contest.participants.push(userId);
-    await contest.save();
-    
-    // Initialize ContestScore for user
+    if (!alreadyParticipant) {
+      contest.participants.push(userId);
+      await contest.save();
+    }
+
+    // Initialize ContestScore for user (also self-heals participant-without-score)
     // Each problem starts with: solved=false, attempts=0, firstAcTime=null, penalty=0
-    await ContestScore.create({
-      contestId,
-      userId,
-      totalScore: 0,
-      problemScores: contest.problemIds.map(problemId => ({
-        problemId,
-        solved: false,
-        attempts: 0,
-        firstAcTime: null,
-        penalty: 0
-      }))
-    });
-    
-    return { message: 'Successfully registered for contest' };
+    if (!contestScore) {
+      try {
+        await ContestScore.create({
+          contestId,
+          userId,
+          totalScore: 0,
+          problemScores: contest.problemIds.map(problemId => ({
+            problemId,
+            solved: false,
+            attempts: 0,
+            firstAcTime: null,
+            penalty: 0
+          }))
+        });
+      } catch (createError) {
+        // Concurrent submissions racing to register: the unique
+        // {contestId,userId} index picks one winner; the loser is registered.
+        if (createError && createError.code === 11000) {
+          return { message: 'Already registered' };
+        }
+        throw createError;
+      }
+    }
+
+    return { message: alreadyParticipant ? 'Already registered' : 'Successfully registered for contest' };
   }
 
   /**
@@ -310,6 +332,9 @@ class ContestService {
       // User not registered, auto-register them
       await this.registerForContest(contestId, userId);
       contestScore = await ContestScore.findOne({ contestId, userId });
+      if (!contestScore) {
+        throw new Error('Failed to initialize contest score for contestant');
+      }
     }
     
     // Find problem score in the array
