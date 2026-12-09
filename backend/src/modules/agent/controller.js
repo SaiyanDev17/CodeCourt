@@ -2,13 +2,16 @@
 const axios = require('axios');
 const Hint = require('./model');
 
-const AI_SERVICE_URL = process.env.AI_SERVICE_URL || 'http://localhost:8000';
+const AI_SERVICE_URL = process.env.AI_SERVICE_URL || '';
 
 /**
  * Proxy hint request to FastAPI AI service
  * POST /api/agent/hint
  */
 exports.getHint = async (req, res, next) => {
+  if (!AI_SERVICE_URL) {
+    return res.status(503).json({ code: 'AI_DISABLED', error: 'AI hint service is not configured' });
+  }
   try {
     const { problem_id, problem_slug } = req.body;
     const user_id = req.user?.id || req.user?._id;

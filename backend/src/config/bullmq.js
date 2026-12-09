@@ -136,7 +136,11 @@ const workerOptions = {
   // - 2-core server: concurrency=2
   // - 4-core server: concurrency=4
   // - 8-core server: concurrency=5-8
-  concurrency: 5
+  // Tunable for small hosts: set BULLMQ_CONCURRENCY=2 on 1-2GB free-tier instances.
+  concurrency: (() => {
+    const n = parseInt(process.env.BULLMQ_CONCURRENCY || process.env.JUDGE_MAX_CONCURRENT || '5', 10);
+    return Number.isInteger(n) && n > 0 ? n : 5;
+  })()
 };
 
 /**

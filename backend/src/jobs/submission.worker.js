@@ -16,8 +16,10 @@ const AdmZip = require('adm-zip');
 const { spawn } = require('child_process');
 
 const S3_BUCKET_NAME = getBucketName();
-const JUDGE_IMAGE_CPP = process.env.JUDGE_IMAGE_CPP || '501588780051.dkr.ecr.us-east-1.amazonaws.com/codecourt-judge:cpp';
-const JUDGE_IMAGE_PYTHON = process.env.JUDGE_IMAGE_PYTHON || '501588780051.dkr.ecr.us-east-1.amazonaws.com/codecourt-judge:python';
+// Judge images are built locally on the host (backend/docker/judges/build-judges.sh).
+// Override with JUDGE_IMAGE_CPP / JUDGE_IMAGE_PYTHON env vars if hosted elsewhere.
+const JUDGE_IMAGE_CPP = process.env.JUDGE_IMAGE_CPP || 'codecourt-judge-cpp:latest';
+const JUDGE_IMAGE_PYTHON = process.env.JUDGE_IMAGE_PYTHON || 'codecourt-judge-python:latest';
 
 const worker = new Worker('submissions', async (job) => {
   const { submissionId, code, language, problemId, userId, contestId } = job.data;

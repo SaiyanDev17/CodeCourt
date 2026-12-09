@@ -227,7 +227,7 @@ services:
     command: >
       redis-server
         --maxmemory 128mb
-        --maxmemory-policy allkeys-lru
+        --maxmemory-policy noeviction
         --save 900 1
     volumes:
       - redis_data:/data

@@ -1,0 +1,41 @@
+# CodeCourt Caddy reverse proxy (single-host production).
+#
+# ── BEFORE FIRST DEPLOY: set your real hostname on the first line ───────────
+# Replace `:80 {` below with your free-subdomain FQDN, e.g.:
+#
+#     codecourt.duckdns.org {
+#
+# Caddy will then automatically obtain/renew a Let's Encrypt HTTPS cert.
+# HTTPS is REQUIRED in production: the refresh-token cookie is `Secure`
+# (backend/src/modules/auth/controller.js), so auth breaks over plain HTTP.
+# Leave `:80` only for local smoke tests on localhost.
+# ─────────────────────────────────────────────────────────────────────────────
+
+:80 {
+    # Express backend API
+    handle /api/* {
+        reverse_proxy api:5000
+    }
+
+    # Socket.io websockets (verdict + leaderboard pushes)
+    handle /socket.io/* {
+        reverse_proxy api:5000
+    }
+
+    # FastAPI AI hints service (direct path; frontend normally uses backend proxy)
+    handle /ai/* {
+        reverse_proxy ai-service:8000
+    }
+
+    # Next.js frontend (catch-all)
+    handle {
+        reverse_proxy frontend:3000
+    }
+
+    encode gzip
+
+    log {
+        output stdout
+        format console
+    }
+}

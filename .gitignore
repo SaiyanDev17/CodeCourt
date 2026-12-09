@@ -76,4 +76,13 @@ ssm_*.json
 # K8s secrets (contains real credentials)
 backend/k8s/secrets.yaml
 
+# Revival rescue artifacts (real dumps, .env copies, test-case ZIPs — never commit)
+rescued/
+backups/
+# Compose deployment env (non-secret tuning, but machine-specific)
+.env.deploy
+# Generated on the host by user-data.sh if you deploy that way; the tracked
+# repo-root Caddyfile is the source now, this keeps stray copies out.
+terraform/modules/compute/Caddyfile
+
 

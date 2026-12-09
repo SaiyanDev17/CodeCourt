@@ -1,0 +1,153 @@
+# =============================================================================
+# CodeCourt — single-host production deployment (EC2 free tier)
+# =============================================================================
+# Promoted from terraform/modules/compute/user-data.sh (which generated an
+# equivalent file inline). This tracked file is now the one true deployment
+# description for the revived stack. See DEPLOYMENT_REVIVAL.md for the runbook.
+#
+# Prerequisites on the host:
+#   1. Judge images built first:
+#        bash backend/docker/judges/build-judges.sh
+#   2. Secrets in place: ./backend/.env and ./ai-service/.env (real values,
+#      rotated — never commit). See backend/.env.example.
+#   3. ./Caddyfile first line set to your domain (REQUIRED for HTTPS — the
+#      refresh-token cookie is `Secure` in production, so plain HTTP breaks auth).
+#   4. Optional tuning in ./.env (copy .env.deploy.example):
+#        BULLMQ_CONCURRENCY=2   # keep 2 on a 1GB t3.micro; 5 on larger hosts
+#
+# Usage:
+#   docker compose -f docker-compose.deploy.yml up -d --build
+#   docker compose -f docker-compose.deploy.yml logs -f api
+# =============================================================================
+
+services:
+  # ── Caddy reverse proxy + automatic HTTPS ────────────────────────────────
+  caddy:
+    image: caddy:2-alpine
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      - frontend
+      - api
+      - ai-service
+    networks:
+      - codecourt-network
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ── Next.js frontend (long-running server; NEXT_PUBLIC_* relative paths are
+  #    baked in by frontend/Dockerfile: /api, /ai, / — same-origin via Caddy) ──
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    depends_on:
+      - api
+    networks:
+      - codecourt-network
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ── Express API: REST + Socket.io + BullMQ judge worker + contest cron ───
+  # Single instance only: socket rooms are in-memory (no Redis adapter), so do
+  # not scale this service without adding socket.io-redis-adapter + sticky sessions.
+  api:
+    build:
+      context: ./backend
+      dockerfile: docker/Dockerfile
+    user: "0:0"
+    env_file:
+      - ./backend/.env
+    environment:
+      - PORT=5000
+      - NODE_ENV=production
+      - REDIS_URL=redis://redis:6379
+      - AI_SERVICE_URL=${AI_SERVICE_URL:-http://ai-service:8000}
+      - JUDGE_IMAGE_CPP=${JUDGE_IMAGE_CPP:-codecourt-judge-cpp:latest}
+      - JUDGE_IMAGE_PYTHON=${JUDGE_IMAGE_PYTHON:-codecourt-judge-python:latest}
+      # 2 concurrent judges on a 1GB free-tier host (256MB cap each); raise on larger hosts.
+      - BULLMQ_CONCURRENCY=${BULLMQ_CONCURRENCY:-2}
+      - JUDGE_VOLUME_NAME=codecourt_judge_data
+      - JUDGE_VOLUME_PATH=/judge-tmp
+    volumes:
+      # Host Docker socket: the judge spawns sibling containers via the daemon.
+      # Mounted ONLY here. This makes the api container effectively root on the
+      # host — keep the host patched and never publish 5000/6379/27017.
+      - /var/run/docker.sock:/var/run/docker.sock
+      - codecourt_judge_data:/judge-tmp
+    depends_on:
+      - redis
+    networks:
+      - codecourt-network
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ── FastAPI AI hints sidecar (optional but deployed for full parity) ──────
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    env_file:
+      - ./ai-service/.env
+    environment:
+      - PORT=8000
+      - EXPRESS_API_URL=http://api:5000
+    depends_on:
+      - api
+    networks:
+      - codecourt-network
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # ── Redis: BullMQ queues, refresh-token store/blacklist, cache, pub/sub ───
+  redis:
+    image: redis:alpine
+    # noeviction is MANDATORY: the default allkeys-lru evicts BullMQ job keys
+    # and submissions silently stick in PENDING (bit production once already).
+    command: >
+      redis-server
+        --maxmemory 128mb
+        --maxmemory-policy noeviction
+        --save 900 1
+    volumes:
+      - redis_data:/data
+    networks:
+      - codecourt-network
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "3m"
+        max-file: "2"
+
+volumes:
+  redis_data:
+  caddy_data:
+  caddy_config:
+  codecourt_judge_data:
+
+networks:
+  codecourt-network:
+    driver: bridge

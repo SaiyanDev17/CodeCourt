@@ -3,6 +3,8 @@ version: '3.8'
 services:
   redis:
     image: redis:alpine
+    # noeviction is mandatory: the default allkeys-lru policy evicts BullMQ job keys
+    command: ["redis-server", "--maxmemory", "256mb", "--maxmemory-policy", "noeviction", "--save", "900", "1"]
     container_name: codecourt-redis
     ports:
       - "6379:6379"
@@ -11,7 +13,10 @@ services:
     restart: always
 
   backend:
-    image: 501588780051.dkr.ecr.us-east-1.amazonaws.com/codecourt-backend:latest
+    # Built locally (previously pulled from the old account's ECR — do not reintroduce)
+    build:
+      context: .
+      dockerfile: docker/Dockerfile
     container_name: codecourt-backend
     user: "0:0"
     ports:

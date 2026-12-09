@@ -20,7 +20,7 @@ COPY . .
 # Build-time environment variables for Next.js
 # These are baked into the static bundle at build time
 ENV NEXT_PUBLIC_API_URL=/api
-ENV NEXT_PUBLIC_AI_URL=/ai
+ENV NEXT_PUBLIC_AI_API_URL=/ai
 ENV NEXT_PUBLIC_SOCKET_URL=/
 
 RUN npm run build
