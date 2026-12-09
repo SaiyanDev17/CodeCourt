@@ -103,7 +103,6 @@ const worker = new Worker('submissions', async (job) => {
 }, workerOptions);
 
 async function downloadTestCases(s3Key) {
-  try {
     const command = new GetObjectCommand({ Bucket: S3_BUCKET_NAME, Key: s3Key });
     const response = await s3Client.send(command);
     
@@ -155,9 +154,6 @@ async function downloadTestCases(s3Key) {
     
     if (parsedTestCases.length === 0) return [ { input: '1 2\n', output: '3\n' } ];
     return parsedTestCases;
-  } catch (error) {
-    throw error;
-  }
 }
 
 async function runJudge(code, language, problem, testCases) {
